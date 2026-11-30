@@ -43,7 +43,9 @@ if ($result === 0 && $action === 'pair') {
 }
 if (in_array($action, ['start', 'stop', 'check', 'upgrade'], true)) {
     if ($result !== 0) syslog(LOG_ERR, 'mars-worker: ' . trim($output));
-    header('Location: /Settings/MarsAgent?operation=' . $action . '&result=' . ($result === 0 ? 'ok' : 'failed'), true, 303);
+    $outcome = $result === 0 ? 'ok' : 'failed';
+    if ($action === 'upgrade' && $result === 0 && trim($output) === 'already-current') $outcome = 'current';
+    header('Location: /Settings/MarsAgent?operation=' . $action . '&result=' . $outcome, true, 303);
     exit;
 }
 finishAction($result === 0 ? 200 : 422, $output !== '' ? $output : ($result === 0 ? 'Request completed.' : 'Request failed. Check worker status.'));

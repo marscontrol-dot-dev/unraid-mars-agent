@@ -17,6 +17,7 @@ $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 $operation = $_GET['operation'] ?? '';
 if (in_array($operation, ['start','stop','check','upgrade'], true)) {
     $message = ucfirst($operation) . (($_GET['result'] ?? '') === 'ok' ? ' request completed.' : ' failed. See Logs for details.');
+    if ($operation === 'upgrade' && ($_GET['result'] ?? '') === 'current') $message = 'Worker already up to date.';
     echo '<p role="status">', $escape($message), '</p>';
 }
 ?>

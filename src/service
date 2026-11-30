@@ -144,7 +144,8 @@ case ${1:-} in
     flock -n 9 || fail 'Worker operation in progress.'; state
     fetch "$(cat "$plugin/update-index")" "$run/available.tmp" 20; jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$run/available.tmp" >/dev/null
     mv "$run/available.tmp" "$run/available"; [[ $1 != check ]] || exit 0
-    old=$(cat "$data/current"); version=$(jq -r .version "$run/available"); [[ $old != "$version" ]] || exit 0
+    old=$(cat "$data/current"); version=$(jq -r .version "$run/available")
+    if [[ $old == "$version" ]]; then echo 'already-current'; exit 0; fi
     [[ $(printf '%s\n' "$old" "$version" | sort -V | tail -1) == "$version" ]] || fail 'Refusing downgrade.'
     stage "$run/available"
     if p=$(worker_pid); then

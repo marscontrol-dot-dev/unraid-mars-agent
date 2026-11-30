@@ -8,7 +8,7 @@ In **Plugins → Install Plugin**, paste:
 
 Open **Settings → MARS Agent** and select an existing data share. A dedicated share on an SSD cache pool with secondary storage set to **None** is recommended.
 
-Choose **Connect to MARS**. Sign in to the shared-dev dashboard, select a workspace you own or administer, and confirm registration. Choose **View worker** to open the worker in that workspace. Registration does not wait for Docker image preparation and needs no separate adoption step. Return to Unraid for worker status and startup diagnostics under **Logs**. To register manually, choose **Use an enrollment code instead**.
+Choose **Connect to MARS**. Sign in to the shared-dev dashboard, select a workspace you own or administer, and confirm registration. The worker starts automatically and the dashboard opens its configuration page, which shows the Unraid version reported by the host. Registration does not wait for Docker image preparation and needs no separate adoption step. Return to Unraid for worker status and startup diagnostics under **Logs**. To register manually, choose **Use an enrollment code instead**.
 
 Leave **Unraid Organizer API key** blank to run jobs without grouping. Supply a key with Docker Organizer permissions to group job containers in a **MARS** folder on the Docker tab.
 
