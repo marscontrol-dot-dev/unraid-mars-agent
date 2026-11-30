@@ -1,6 +1,6 @@
 # MARS Agent for Unraid (shared dev)
 
-This testing channel enrolls into the MARS shared-dev control plane, not production. Requires Unraid 7.4.1 or later on x86-64 with Docker Engine enabled.
+This testing channel enrolls into the MARS shared-dev control plane, not production. Requires Unraid 7.4.0 or later on x86-64 with Docker Engine enabled.
 
 In **Plugins → Install Plugin**, paste:
 

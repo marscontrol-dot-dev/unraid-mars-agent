@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<PLUGIN name="mars-agent" author="MARS" version="0.20261130.1796063024" min="7.4.1" pluginURL="https://raw.githubusercontent.com/marscontrol-dot-dev/unraid-mars-agent/shared-dev/mars-agent.plg">
+<PLUGIN name="mars-agent" author="MARS" version="0.20261130.1796063024" min="7.4.0" pluginURL="https://raw.githubusercontent.com/marscontrol-dot-dev/unraid-mars-agent/shared-dev/mars-agent.plg">
 <FILE Run="/bin/bash" Method="install"><INLINE><![CDATA[
 set -eu
 install -d -m 755 /usr/local/emhttp/plugins/mars-agent/event
