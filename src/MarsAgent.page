@@ -10,6 +10,7 @@ foreach (glob('/mnt/user/*', GLOB_ONLYDIR | GLOB_NOSORT) ?: [] as $path) {
 }
 natcasesort($workerShares);
 $escape = static fn($text) => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$marsCsrf = $var['csrf_token'] ?? (parse_ini_file('/var/local/emhttp/var.ini')['csrf_token'] ?? '');
 $details = [];
 exec($service . ' status 2>&1', $details, $statusCode);
 $workerState = $statusCode === 0 ? array_pop($details) : null;
@@ -18,6 +19,7 @@ $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 <p role="status"><strong>Worker status:</strong> <?= $escape($workerState ?? 'Unavailable') ?></p>
 <?php if ($details): ?><pre><?= $escape(implode("\n", $details)) ?></pre><?php endif; ?>
 <form method="post" action="/plugins/mars-agent/action.php" autocomplete="off">
+<input type="hidden" name="csrf_token" value="<?= $escape($marsCsrf) ?>">
 <fieldset><legend>Enroll this server</legend>
 <label>Data folder <select name="share" required aria-describedby="mars-storage-help">
 <option value=""><?= $workerShares ? 'Choose an existing Unraid share' : 'No shares available' ?></option>
@@ -32,6 +34,7 @@ $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 <button name="action" value="setup">Set up with code</button></details>
 </fieldset></form>
 <form method="post" action="/plugins/mars-agent/action.php">
+<input type="hidden" name="csrf_token" value="<?= $escape($marsCsrf) ?>">
 <button name="action" value="start">Start</button>
 <button name="action" value="stop"<?= $canStop ? '' : ' disabled' ?>>Stop</button>
 <button name="action" value="check">Check for upgrade</button>
