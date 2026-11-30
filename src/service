@@ -91,9 +91,9 @@ halt() {
 exec 9>"$run/lock"
 case ${1:-} in
   status)
-    [[ -f $boot/pool ]] || { echo 'Not configured'; exit; }; state
+    [[ -f $boot/pool ]] || { printf 'Not configured\nStopped\n'; exit; }; state
     echo "Installed: $(cat "$data/current" 2>/dev/null || echo none); available: $(jq -r .version "$run/available" 2>/dev/null || echo unchecked)"
-    docker info >/dev/null 2>&1 || { echo 'Docker Engine unavailable'; exit; }
+    docker info >/dev/null 2>&1 || echo 'Docker Engine unavailable'
     if p=$(worker_pid); then
       if [[ -f $run/drain ]]; then echo Draining; elif [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]]; then echo Running; else echo Starting; fi
     else echo Stopped; fi

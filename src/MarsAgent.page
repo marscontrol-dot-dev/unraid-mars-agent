@@ -40,9 +40,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 }
-$status = shell_exec($service . ' status 2>&1');
+$details = [];
+exec($service . ' status 2>&1', $details, $statusCode);
+$workerState = $statusCode === 0 ? array_pop($details) : null;
+$canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 ?>
-<pre role="status"><?= $escape($status ?? 'Status unavailable') ?></pre>
+<p role="status"><strong>Worker status:</strong> <?= $escape($workerState ?? 'Unavailable') ?></p>
+<?php if ($details): ?><pre><?= $escape(implode("\n", $details)) ?></pre><?php endif; ?>
 <?php if ($notice !== ''): ?><p role="status"><?= $escape($notice) ?></p><?php endif; ?>
 <form method="post" autocomplete="off">
 <input type="hidden" name="csrf_token" value="<?= $escape($var['csrf_token'] ?? '') ?>">
@@ -59,7 +63,7 @@ $status = shell_exec($service . ' status 2>&1');
 <form method="post">
 <input type="hidden" name="csrf_token" value="<?= $escape($var['csrf_token'] ?? '') ?>">
 <button name="action" value="start">Start</button>
-<button name="action" value="stop">Stop</button>
+<button name="action" value="stop"<?= $canStop ? '' : ' disabled' ?>>Stop</button>
 <button name="action" value="check">Check for upgrade</button>
 <button name="action" value="upgrade">Upgrade worker</button>
 </form>
