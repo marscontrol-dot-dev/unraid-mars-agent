@@ -18,7 +18,6 @@ $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 <p role="status"><strong>Worker status:</strong> <?= $escape($workerState ?? 'Unavailable') ?></p>
 <?php if ($details): ?><pre><?= $escape(implode("\n", $details)) ?></pre><?php endif; ?>
 <form method="post" action="/plugins/mars-agent/action.php" autocomplete="off">
-<input type="hidden" name="csrf_token" value="<?= $escape($var['csrf_token'] ?? '') ?>">
 <fieldset><legend>Enroll this server</legend>
 <label>Data folder <select name="share" required aria-describedby="mars-storage-help">
 <option value=""><?= $workerShares ? 'Choose an existing Unraid share' : 'No shares available' ?></option>
@@ -33,7 +32,6 @@ $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 <button name="action" value="setup">Set up with code</button></details>
 </fieldset></form>
 <form method="post" action="/plugins/mars-agent/action.php">
-<input type="hidden" name="csrf_token" value="<?= $escape($var['csrf_token'] ?? '') ?>">
 <button name="action" value="start">Start</button>
 <button name="action" value="stop"<?= $canStop ? '' : ' disabled' ?>>Stop</button>
 <button name="action" value="check">Check for upgrade</button>

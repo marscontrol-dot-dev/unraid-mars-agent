@@ -10,10 +10,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     header('Allow: POST');
     finishAction(405, 'Use the MARS Agent settings page.');
 }
-$var = parse_ini_file('/var/local/emhttp/var.ini', false, INI_SCANNER_RAW) ?: [];
-$token = $var['csrf_token'] ?? '';
-if ($token === '' || !is_string($_POST['csrf_token'] ?? null) || !hash_equals($token, $_POST['csrf_token'])) {
-    finishAction(403, 'Request expired. Reload MARS Agent settings.');
+// Unraid's PHP pre-handler rejects invalid POSTs and consumes the validated token.
+$nativeGuard = realpath('/usr/local/emhttp/webGui/include/local_prepend.php');
+if ($nativeGuard === false || !in_array($nativeGuard, get_included_files(), true)) {
+    finishAction(403, 'Unraid WebGUI request protection is unavailable.');
 }
 $action = $_POST['action'] ?? null;
 if (!in_array($action, ['setup', 'pair', 'start', 'stop', 'check', 'upgrade'], true)) finishAction(400, 'Unknown worker action.');
