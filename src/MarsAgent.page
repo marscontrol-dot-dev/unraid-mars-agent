@@ -9,37 +9,7 @@ foreach (glob('/mnt/user/*', GLOB_ONLYDIR | GLOB_NOSORT) ?: [] as $path) {
     if (!is_link($path)) $workerShares[] = basename($path);
 }
 natcasesort($workerShares);
-$notice = '';
 $escape = static fn($text) => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $token = $var['csrf_token'] ?? '';
-    $action = $_POST['action'] ?? '';
-    if ($token === '' || !is_string($_POST['csrf_token'] ?? null) || !hash_equals($token, $_POST['csrf_token'])) {
-        $notice = 'Request expired. Reload this page.';
-    } elseif (in_array($action, ['setup', 'start', 'stop', 'check', 'upgrade'], true)) {
-        $input = '';
-        if ($action === 'setup') {
-            foreach (['share', 'code', 'key'] as $field) {
-                $value = $_POST[$field] ?? ($field === 'key' ? '' : null);
-                if (!is_string($value) || ($field !== 'key' && $value === '') || strlen($value) > 4096 || strpbrk($value, "\r\n\0") !== false) {
-                    $notice = 'Invalid setup field.';
-                    break;
-                }
-                $input .= ($field === 'key' ? trim($value) : $value) . "\n";
-            }
-        }
-        if ($notice === '') {
-            $pipes = [];
-            $proc = proc_open([$service, $action], [0 => ['pipe','r'], 1 => ['pipe','w'], 2 => ['redirect',1]], $pipes);
-            if (is_resource($proc)) {
-                fwrite($pipes[0], $input); fclose($pipes[0]);
-                $notice = stream_get_contents($pipes[1]); fclose($pipes[1]);
-                $result = proc_close($proc);
-                if ($notice === '') $notice = $result === 0 ? 'Request completed.' : 'Request failed. Check worker status.';
-            } else $notice = 'Could not invoke the worker service.';
-        }
-    }
-}
 $details = [];
 exec($service . ' status 2>&1', $details, $statusCode);
 $workerState = $statusCode === 0 ? array_pop($details) : null;
@@ -47,8 +17,7 @@ $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 ?>
 <p role="status"><strong>Worker status:</strong> <?= $escape($workerState ?? 'Unavailable') ?></p>
 <?php if ($details): ?><pre><?= $escape(implode("\n", $details)) ?></pre><?php endif; ?>
-<?php if ($notice !== ''): ?><p role="status"><?= $escape($notice) ?></p><?php endif; ?>
-<form method="post" autocomplete="off">
+<form method="post" action="/plugins/mars-agent/action.php" autocomplete="off">
 <input type="hidden" name="csrf_token" value="<?= $escape($var['csrf_token'] ?? '') ?>">
 <fieldset><legend>Enroll this server</legend>
 <label>Data folder <select name="share" required aria-describedby="mars-storage-help">
@@ -56,12 +25,14 @@ $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 <?php foreach ($workerShares as $name): ?><option><?= $escape($name) ?></option><?php endforeach; ?>
 </select></label>
 <p id="mars-storage-help">For best performance, create a standalone share such as <code>mars-agent</code> under <a href="/Shares">Shares</a>. Set primary storage to your SSD cache pool and secondary storage to None. Refresh this page to select the share.</p>
-<label>Enrollment code <input required name="code" type="password" autocomplete="off"></label>
 <label>Unraid Organizer API key (optional) <input name="key" type="password" autocomplete="off" aria-describedby="mars-organizer-help"></label>
 <p id="mars-organizer-help">Enter a key to group job containers in a <strong>MARS</strong> folder on Unraid’s Docker tab. Leave it blank to run jobs without grouping.</p>
-<button name="action" value="setup">Set up worker</button>
+<button name="action" value="pair" formtarget="_blank">Connect to MARS</button>
+<details><summary>Use an enrollment code instead</summary>
+<label>Enrollment code <input name="code" type="password" autocomplete="off"></label>
+<button name="action" value="setup">Set up with code</button></details>
 </fieldset></form>
-<form method="post">
+<form method="post" action="/plugins/mars-agent/action.php">
 <input type="hidden" name="csrf_token" value="<?= $escape($var['csrf_token'] ?? '') ?>">
 <button name="action" value="start">Start</button>
 <button name="action" value="stop"<?= $canStop ? '' : ' disabled' ?>>Stop</button>

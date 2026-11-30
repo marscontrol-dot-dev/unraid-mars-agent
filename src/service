@@ -78,9 +78,10 @@ launch() {
   export MARS_UNRAID_PLUGIN=1 MARS_UNRAID_KEY_FILE="$data/organizer-key" MARS_LINUX_CONTAINER_NETWORK=mars-unraid MARS_LINUX_CONTAINER_IMAGE=mars/linux-job:linux-x64-local MARS_LINUX_CONTAINER_BUILD_RECIPE="$release/recipe.json"
   export MARS_WORKER_VERSION="$v" MARS_WORKER_CONTRACT_VERSION="$(jq -er .contractVersion "$release/release.json")" MARS_CONTROL_PLANE_URL="$(cat "$plugin/control-plane")"
   export MARS_WORKER_IDENTITY_FILE="$data/identity.json" MARS_JOIN_CODE_FILE="$run/join-code" MARS_LEASE_PICKUP_STATE_FILE="$data/pickup.json" MARS_ACTION_CACHE_ROOT="$work/action-cache" MARS_DIAGNOSTICS_ROOT="$work/diagnostics" XDG_CACHE_HOME="$data/cache" HOME="$data"
+  if [[ -s $run/pairing.json ]]; then export MARS_WORKER_PAIRING_FILE="$run/pairing.json"; fi
   install -d -m 700 "$work/tmp"
   export TMPDIR="$work/tmp" MARS_CAPACITY_PATH="$work"
-  (cd "$data"; exec "$release/mars-orchestrator" linux-container-worker) 9>&- </dev/null > >(exec 9>&-; exec logger -t mars-worker) 2>&1 & echo $! > "$run/pid"
+  (cd "$data"; exec "$release/mars-orchestrator" linux-container-worker) 9>&- </dev/null > >(exec 9>&-; exec logger -t mars-worker >/dev/null 2>&1) 2>&1 & echo $! > "$run/pid"
 }
 halt() {
   local p; p=$(worker_pid) || return 0
@@ -98,10 +99,10 @@ case ${1:-} in
       if [[ -f $run/drain ]]; then echo Draining; elif [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]]; then echo Running; else echo Starting; fi
     else echo Stopped; fi
     ;;
-  setup)
+  setup|pair)
     flock -n 9 || fail 'Worker operation in progress.'
     IFS= read -r share; IFS= read -r code; IFS= read -r key
-    [[ -n $code ]] || fail 'Enrollment code required.'
+    [[ $1 == pair || -n $code ]] || fail 'Enrollment code required.'
     [[ -n $share && $share != .* && $share != */* && -d /mnt/user/$share && ! -L /mnt/user/$share ]] || fail 'Select an existing Unraid share.'
     pool=''
     for base in /mnt/*; do
@@ -118,8 +119,15 @@ case ${1:-} in
     printf '%s\n' "$share" > "$boot/share"; printf '%s\n' "$pool" > "$boot/pool"
     state; ! worker_pid >/dev/null || fail 'Stop the worker before setup.'
     [[ ! -s $data/identity.json ]] || ! jq -e '.workerId | strings | length > 0' "$data/identity.json" >/dev/null || fail 'Already enrolled. Use Start.'
-    printf '%s' "$key" > "$data/organizer-key"; printf '%s' "$code" > "$run/join-code"
-    stage "$plugin/release.json"; echo "$version" > "$data/current"; launch "$version"; touch "$data/enabled"
+    printf '%s' "$key" > "$data/organizer-key"
+    stage "$plugin/release.json"; echo "$version" > "$data/current"
+    rm -f "$run/pairing.json" "$run/join-code"
+    if [[ $1 == pair ]]; then
+      MARS_CONTROL_PLANE_URL="$(cat "$plugin/control-plane")" MARS_WORKER_IDENTITY_FILE="$data/identity.json" MARS_WORKER_PAIRING_FILE="$run/pairing.json" "$data/releases/$version/mars-orchestrator" unraid-pair
+    else
+      printf '%s' "$code" > "$run/join-code"
+    fi
+    launch "$version"; touch "$data/enabled"
     ;;
   start|array-start)
     flock -n 9 || fail 'Worker operation in progress.'
