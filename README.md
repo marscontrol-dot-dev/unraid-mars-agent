@@ -1,9 +1,9 @@
-# MARS Agent for Unraid
+# MARS Agent for Unraid (shared dev)
 
-MARS Agent uses Unraid’s Docker Engine and native Organizer. The plugin targets Unraid 7.4.1.
+This testing channel enrolls into the MARS shared-dev control plane, not production. Requires Unraid 7.4.1 or later on x86-64 with Docker Engine enabled.
 
-## Release status
+In **Plugins → Install Plugin**, paste:
 
-No production installer is available yet. Do not install the source files individually.
+`https://raw.githubusercontent.com/marscontrol-dot-dev/unraid-mars-agent/shared-dev/mars-agent.plg`
 
-After the first release, paste `https://raw.githubusercontent.com/marscontrol-dot-dev/unraid-mars-agent/main/mars-agent.plg` into **Plugins → Install Plugin**. Unraid checks the same URL for plugin updates. **Settings → MARS Agent → Upgrade worker** reads `stable.json` from this repository. Worker binaries come from `artifacts.marscontrol.dev` and are checked against the release SHA-256.
+Then open **Settings → MARS Agent**. Enter a mounted pool name, a shared-dev enrollment code, and an Unraid API key with Docker Organizer permissions. Unraid checks the install URL for plugin updates. To update the worker, use **Check for upgrade**, then **Upgrade worker**.
