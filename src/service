@@ -26,7 +26,7 @@ mount_work() {
     local source="/mnt/user/$share/.mars-agent" dirfd
     mkdir -m 700 -- "$source" 2>/dev/null || [[ -d $source ]] || fail 'Cannot create worker directory.'
     exec {dirfd}< "$source" || fail 'Cannot open worker directory.'
-    local pinned="/proc/$$/fd/$dirfd"
+    local pinned="/proc/$BASHPID/fd/$dirfd"
     [[ $(readlink "$pinned") == "$source" && -d $pinned && $(stat -Lc '%u:%a' "$pinned") == 0:700 ]] || fail 'Unsafe worker directory.'
     work="$run/share-data"
     install -d -m 700 "$run"
