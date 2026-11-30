@@ -72,7 +72,7 @@ launch() {
   mount_work || return 1
   local v=$1 release="$data/releases/$1"
   docker info >/dev/null 2>&1 || fail 'Docker Engine is unavailable.'
-  [[ -S /var/run/unraid-api.sock ]] || fail 'Unraid API socket is unavailable.'
+  if [[ -s $data/organizer-key && ! -S /var/run/unraid-api.sock ]]; then fail 'Unraid API socket is unavailable.'; fi
   rm -f "$run/ready" "$run/drained"
   [[ ${1:-} != "" && ${2:-} == draining ]] || rm -f "$run/drain"
   export MARS_UNRAID_PLUGIN=1 MARS_UNRAID_KEY_FILE="$data/organizer-key" MARS_LINUX_CONTAINER_NETWORK=mars-unraid MARS_LINUX_CONTAINER_IMAGE=mars/linux-job:linux-x64-local MARS_LINUX_CONTAINER_BUILD_RECIPE="$release/recipe.json"
@@ -101,7 +101,7 @@ case ${1:-} in
   setup)
     flock -n 9 || fail 'Worker operation in progress.'
     IFS= read -r share; IFS= read -r code; IFS= read -r key
-    [[ -n $code && -n $key ]] || fail 'Enrollment code and Organizer key required.'
+    [[ -n $code ]] || fail 'Enrollment code required.'
     [[ -n $share && $share != .* && $share != */* && -d /mnt/user/$share && ! -L /mnt/user/$share ]] || fail 'Select an existing Unraid share.'
     pool=''
     for base in /mnt/*; do

@@ -6,4 +6,6 @@ In **Plugins → Install Plugin**, paste:
 
 `https://raw.githubusercontent.com/marscontrol-dot-dev/unraid-mars-agent/shared-dev/mars-agent.plg`
 
-Then open **Settings → MARS Agent**. Enter a mounted pool name, a shared-dev enrollment code, and an Unraid API key with Docker Organizer permissions. Unraid checks the install URL for plugin updates. To update the worker, use **Check for upgrade**, then **Upgrade worker**.
+Then open **Settings → MARS Agent**, select a data share, and enter a shared-dev enrollment code. Leave **Unraid Organizer API key** blank to run jobs without grouping. Supply a key with Docker Organizer permissions to group job containers in a **MARS** folder on the Docker tab.
+
+Use **Plugins → Check for Updates** for plugin updates. To update an enrolled worker, use **Check for upgrade**, then **Upgrade worker** in MARS Agent settings.

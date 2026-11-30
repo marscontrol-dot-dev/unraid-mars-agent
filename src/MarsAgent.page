@@ -20,12 +20,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $input = '';
         if ($action === 'setup') {
             foreach (['share', 'code', 'key'] as $field) {
-                $value = $_POST[$field] ?? null;
-                if (!is_string($value) || $value === '' || strlen($value) > 4096 || strpbrk($value, "\r\n\0") !== false) {
+                $value = $_POST[$field] ?? ($field === 'key' ? '' : null);
+                if (!is_string($value) || ($field !== 'key' && $value === '') || strlen($value) > 4096 || strpbrk($value, "\r\n\0") !== false) {
                     $notice = 'Invalid setup field.';
                     break;
                 }
-                $input .= $value . "\n";
+                $input .= ($field === 'key' ? trim($value) : $value) . "\n";
             }
         }
         if ($notice === '') {
@@ -57,7 +57,8 @@ $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
 </select></label>
 <p id="mars-storage-help">For best performance, create a standalone share such as <code>mars-agent</code> under <a href="/Shares">Shares</a>. Set primary storage to your SSD cache pool and secondary storage to None. Refresh this page to select the share.</p>
 <label>Enrollment code <input required name="code" type="password" autocomplete="off"></label>
-<label>Unraid Organizer API key <input required name="key" type="password" autocomplete="off"></label>
+<label>Unraid Organizer API key (optional) <input name="key" type="password" autocomplete="off" aria-describedby="mars-organizer-help"></label>
+<p id="mars-organizer-help">Enter a key to group job containers in a <strong>MARS</strong> folder on Unraid’s Docker tab. Leave it blank to run jobs without grouping.</p>
 <button name="action" value="setup">Set up worker</button>
 </fieldset></form>
 <form method="post">
