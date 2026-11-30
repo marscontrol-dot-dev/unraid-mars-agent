@@ -1,6 +1,6 @@
 # MARS Agent for Unraid
 
-MARS Agent uses Unraid’s Docker Engine and native Organizer. The plugin targets Unraid 7.4.1.
+MARS Agent uses Unraid’s Docker Engine and native Organizer. The plugin targets Unraid 7.4.0.
 
 ## Release status
 
