@@ -1,0 +1,124 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+run=/run/mars-worker
+boot=/boot/config/plugins/mars-agent
+plugin=/usr/local/emhttp/plugins/mars-agent
+origin=$(cat "$plugin/origin")
+mkdir -p "$run" "$boot"
+fail() { echo "$*" >&2; exit 1; }
+fetch() { curl --fail --silent --show-error --proto '=https' --max-time "$3" --output "$2" "$1"; }
+state() {
+  local pool
+  pool=$(cat "$boot/pool") || fail 'Set up the worker first.'
+  [[ $pool =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && $pool != user && $pool != user0 && $pool != disk[0-9]* ]] || fail 'Invalid pool.'
+  mountpoint -q "/mnt/$pool" || fail 'Storage pool is offline.'
+  data="/mnt/$pool/.mars-worker"
+  [[ ! -L $data ]] || fail 'Worker directory must not be a symlink.'
+  [[ ! -e $data || $(stat -c '%u:%a' "$data") == 0:700 ]] || fail 'Worker directory must be private and owned by root.'
+  install -d -m 700 "$data" "$data/releases"
+}
+worker_pid() {
+  local p exe
+  read -r p 2>/dev/null < "$run/pid" || return 1
+  [[ $p =~ ^[0-9]+$ ]] || return 1
+  exe=$(readlink "/proc/$p/exe") || return 1
+  [[ $exe == "$data"/releases/*/mars-orchestrator ]] || return 1
+  echo "$p"
+}
+stage() {
+  local metadata=$1 hash file tmp
+  version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$metadata")
+  jq -e '.contractVersion | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$metadata" >/dev/null
+  hash=$(jq -er '.workerSha256 | select(test("^[a-f0-9]{64}$"))' "$metadata")
+  file=$(jq -er '.workerPath | select(test("^/[a-zA-Z0-9_./-]+$"))' "$metadata")
+  jq -e '.recipe.guestPlatform == "linux-x64" and .recipe.image == "mars/linux-job:linux-x64-local"' "$metadata" >/dev/null
+  if [[ -e $data/releases/$version ]]; then
+    cmp -s "$metadata" "$data/releases/$version/release.json" || fail 'Release version reused with different metadata.'
+    echo "$hash  $data/releases/$version/mars-orchestrator" | sha256sum -c --status || fail 'Installed binary checksum mismatch.'
+    return
+  fi
+  tmp=$(mktemp -d "$data/releases/.stage.XXXXXXXX")
+  (
+  trap 'rm -rf -- "$tmp"' EXIT
+  fetch "$origin$file" "$tmp/mars-orchestrator" 300
+  echo "$hash  $tmp/mars-orchestrator" | sha256sum -c --status || fail 'Worker checksum mismatch.'
+  chmod 700 "$tmp/mars-orchestrator"; cp "$metadata" "$tmp/release.json"; jq .recipe "$metadata" > "$tmp/recipe.json"
+  mv "$tmp" "$data/releases/$version"
+  )
+}
+launch() {
+  local v=$1 release="$data/releases/$1"
+  docker info >/dev/null 2>&1 || fail 'Docker Engine is unavailable.'
+  [[ -S /var/run/unraid-api.sock ]] || fail 'Unraid API socket is unavailable.'
+  rm -f "$run/ready" "$run/drained"
+  [[ ${1:-} != "" && ${2:-} == draining ]] || rm -f "$run/drain"
+  export MARS_UNRAID_PLUGIN=1 MARS_UNRAID_KEY_FILE="$data/organizer-key" MARS_LINUX_CONTAINER_NETWORK=mars-unraid MARS_LINUX_CONTAINER_IMAGE=mars/linux-job:linux-x64-local MARS_LINUX_CONTAINER_BUILD_RECIPE="$release/recipe.json"
+  export MARS_WORKER_VERSION="$v" MARS_WORKER_CONTRACT_VERSION="$(jq -er .contractVersion "$release/release.json")" MARS_CONTROL_PLANE_URL="$(cat "$plugin/control-plane")"
+  export MARS_WORKER_IDENTITY_FILE="$data/identity.json" MARS_JOIN_CODE_FILE="$run/join-code" MARS_LEASE_PICKUP_STATE_FILE="$data/pickup.json" MARS_ACTION_CACHE_ROOT="$data/action-cache" MARS_DIAGNOSTICS_ROOT="$data/diagnostics" XDG_CACHE_HOME="$data/cache" HOME="$data"
+  install -d -m 700 "$data/tmp"
+  export TMPDIR="$data/tmp" MARS_CAPACITY_PATH="$data"
+  (cd "$data"; exec "$release/mars-orchestrator" linux-container-worker) 9>&- </dev/null > >(exec 9>&-; exec logger -t mars-worker) 2>&1 & echo $! > "$run/pid"
+}
+halt() {
+  local p; p=$(worker_pid) || return 0
+  kill -TERM "$p"
+  for ((i=0;i<60;i++)); do worker_pid >/dev/null || return 0; sleep 1; done
+  fail 'Worker has not stopped; refusing a second instance.'
+}
+exec 9>"$run/lock"
+case ${1:-} in
+  status)
+    [[ -f $boot/pool ]] || { echo 'Not configured'; exit; }; state
+    echo "Installed: $(cat "$data/current" 2>/dev/null || echo none); available: $(jq -r .version "$run/available" 2>/dev/null || echo unchecked)"
+    docker info >/dev/null 2>&1 || { echo 'Docker Engine unavailable'; exit; }
+    if p=$(worker_pid); then
+      if [[ -f $run/drain ]]; then echo Draining; elif [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]]; then echo Running; else echo Starting; fi
+    else echo Stopped; fi
+    ;;
+  setup)
+    flock -n 9 || fail 'Worker operation in progress.'
+    IFS= read -r pool; IFS= read -r code; IFS= read -r key
+    [[ -n $key && -n $code && $pool =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && $pool != user && $pool != user0 && $pool != disk[0-9]* ]] || fail 'Pool, enrollment code and Organizer key required.'
+    mountpoint -q "/mnt/$pool" || fail 'Select a mounted storage pool.'
+    [[ ! -f $boot/pool || $(cat "$boot/pool") == "$pool" ]] || fail 'Already configured for a different pool.'
+    echo "$pool" > "$boot/pool"; state; ! worker_pid >/dev/null || fail 'Stop the worker before setup.'
+    [[ ! -s $data/identity.json ]] || ! jq -e '.workerId | strings | length > 0' "$data/identity.json" >/dev/null || fail 'Already enrolled. Use Start.'
+    printf '%s' "$key" > "$data/organizer-key"; printf '%s' "$code" > "$run/join-code"
+    stage "$plugin/release.json"; echo "$version" > "$data/current"; launch "$version"; touch "$data/enabled"
+    ;;
+  start|array-start)
+    flock -n 9 || fail 'Worker operation in progress.'
+    [[ $1 != array-start || -f $boot/pool ]] || exit 0; state
+    [[ $1 != array-start || -f $data/enabled ]] || exit 0
+    worker_pid >/dev/null || launch "$(cat "$data/current")"; touch "$data/enabled"
+    ;;
+  stop|array-stop)
+    if [[ $1 == array-stop ]]; then flock 9; else flock -w 10 9 || fail 'Worker operation in progress.'; fi
+    [[ -f $boot/pool ]] || exit 0; state; halt; [[ $1 == array-stop ]] || rm -f "$data/enabled"
+    ;;
+  check|upgrade)
+    flock -n 9 || fail 'Worker operation in progress.'; state
+    fetch "$(cat "$plugin/update-index")" "$run/available.tmp" 20; jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$run/available.tmp" >/dev/null
+    mv "$run/available.tmp" "$run/available"; [[ $1 != check ]] || exit 0
+    old=$(cat "$data/current"); version=$(jq -r .version "$run/available"); [[ $old != "$version" ]] || exit 0
+    [[ $(printf '%s\n' "$old" "$version" | sort -V | tail -1) == "$version" ]] || fail 'Refusing downgrade.'
+    stage "$run/available"
+    if p=$(worker_pid); then
+      [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]] || fail 'Wait for worker startup before upgrading.'
+      rm -f "$run/drained"; touch "$run/drain"; trap 'rm -f "$run/drain" "$run/drained"' EXIT
+      for ((i=0;i<300;i++)); do [[ $(cat "$run/drained" 2>/dev/null) == "$p" ]] && break; sleep 1; done
+      [[ $(cat "$run/drained" 2>/dev/null) == "$p" ]] || fail 'Jobs still active. Existing worker retained.'
+      halt
+    fi
+    if [[ -f $data/enabled ]]; then
+      touch "$run/drain"; trap 'rm -f "$run/drain" "$run/drained"' EXIT
+      if (launch "$version" draining); then
+        p=$(cat "$run/pid"); for ((i=0;i<300;i++)); do [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]] && break; kill -0 "$p" 2>/dev/null || break; sleep 1; done
+      fi
+      if ! worker_pid >/dev/null || [[ ! -s $run/ready || $(cat "$run/ready") != "$(worker_pid)" ]]; then halt; launch "$old"; fail 'Upgrade failed; previous version restarted.'; fi
+    else fail 'Start the worker before upgrading so readiness can be verified.'; fi
+    echo "$version" > "$data/current.tmp"; mv "$data/current.tmp" "$data/current"
+    ;;
+  *) fail 'Unknown worker action.';;
+esac
