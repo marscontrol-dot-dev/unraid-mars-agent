@@ -4,6 +4,11 @@ Icon="server"
 ---
 <?php
 $service = '/usr/local/emhttp/plugins/mars-agent/service';
+$workerShares = [];
+foreach (glob('/mnt/user/*', GLOB_ONLYDIR | GLOB_NOSORT) ?: [] as $path) {
+    if (!is_link($path)) $workerShares[] = basename($path);
+}
+natcasesort($workerShares);
 $notice = '';
 $escape = static fn($text) => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -14,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (in_array($action, ['setup', 'start', 'stop', 'check', 'upgrade'], true)) {
         $input = '';
         if ($action === 'setup') {
-            foreach (['pool', 'code', 'key'] as $field) {
+            foreach (['share', 'code', 'key'] as $field) {
                 $value = $_POST[$field] ?? null;
                 if (!is_string($value) || $value === '' || strlen($value) > 4096 || strpbrk($value, "\r\n\0") !== false) {
                     $notice = 'Invalid setup field.';
@@ -42,7 +47,11 @@ $status = shell_exec($service . ' status 2>&1');
 <form method="post" autocomplete="off">
 <input type="hidden" name="csrf_token" value="<?= $escape($var['csrf_token'] ?? '') ?>">
 <fieldset><legend>Enroll this server</legend>
-<label>Storage pool name <input required name="pool" placeholder="cache" pattern="[A-Za-z0-9][A-Za-z0-9_\-]*"></label>
+<label>Data folder <select name="share" required aria-describedby="mars-storage-help">
+<option value=""><?= $workerShares ? 'Choose an existing Unraid share' : 'No shares available' ?></option>
+<?php foreach ($workerShares as $name): ?><option><?= $escape($name) ?></option><?php endforeach; ?>
+</select></label>
+<p id="mars-storage-help">For best performance, create a standalone share such as <code>mars-agent</code> under <a href="/Shares">Shares</a>. Set primary storage to your SSD cache pool and secondary storage to None. Refresh this page to select the share.</p>
 <label>Enrollment code <input required name="code" type="password" autocomplete="off"></label>
 <label>Unraid Organizer API key <input required name="key" type="password" autocomplete="off"></label>
 <button name="action" value="setup">Set up worker</button>

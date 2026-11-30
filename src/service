@@ -11,12 +11,33 @@ fetch() { curl --fail --silent --show-error --proto '=https' --max-time "$3" --o
 state() {
   local pool
   pool=$(cat "$boot/pool") || fail 'Set up the worker first.'
-  [[ $pool =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && $pool != user && $pool != user0 && $pool != disk[0-9]* ]] || fail 'Invalid pool.'
+  [[ $pool =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && $pool != user && $pool != user0 ]] || fail 'Invalid storage device.'
   mountpoint -q "/mnt/$pool" || fail 'Storage pool is offline.'
   data="/mnt/$pool/.mars-worker"
   [[ ! -L $data ]] || fail 'Worker directory must not be a symlink.'
   [[ ! -e $data || $(stat -c '%u:%a' "$data") == 0:700 ]] || fail 'Worker directory must be private and owned by root.'
   install -d -m 700 "$data" "$data/releases"
+}
+mount_work() {
+  work=$data
+  if [[ -f $boot/share ]]; then
+    local share; share=$(cat "$boot/share")
+    [[ -n $share && $share != .* && $share != */* && -d /mnt/user/$share && ! -L /mnt/user/$share ]] || fail 'Selected Unraid share is unavailable.'
+    local source="/mnt/user/$share/.mars-agent" dirfd
+    mkdir -m 700 -- "$source" 2>/dev/null || [[ -d $source ]] || fail 'Cannot create worker directory.'
+    exec {dirfd}< "$source" || fail 'Cannot open worker directory.'
+    local pinned="/proc/$$/fd/$dirfd"
+    [[ $(readlink "$pinned") == "$source" && -d $pinned && $(stat -Lc '%u:%a' "$pinned") == 0:700 ]] || fail 'Unsafe worker directory.'
+    work="$run/share-data"
+    install -d -m 700 "$run"
+    mkdir -m 700 "$work" 2>/dev/null || [[ -d $work ]]
+    if mountpoint -q "$work"; then
+      [[ $work -ef $pinned ]] || fail 'Share changed while mounted. Stop the array before retrying.'
+    else
+      mount --no-canonicalize --bind "$pinned" "$work" || fail 'Cannot pin worker storage.'
+    fi
+    exec {dirfd}<&-
+  fi
 }
 worker_pid() {
   local p exe
@@ -48,6 +69,7 @@ stage() {
   )
 }
 launch() {
+  mount_work || return 1
   local v=$1 release="$data/releases/$1"
   docker info >/dev/null 2>&1 || fail 'Docker Engine is unavailable.'
   [[ -S /var/run/unraid-api.sock ]] || fail 'Unraid API socket is unavailable.'
@@ -55,9 +77,9 @@ launch() {
   [[ ${1:-} != "" && ${2:-} == draining ]] || rm -f "$run/drain"
   export MARS_UNRAID_PLUGIN=1 MARS_UNRAID_KEY_FILE="$data/organizer-key" MARS_LINUX_CONTAINER_NETWORK=mars-unraid MARS_LINUX_CONTAINER_IMAGE=mars/linux-job:linux-x64-local MARS_LINUX_CONTAINER_BUILD_RECIPE="$release/recipe.json"
   export MARS_WORKER_VERSION="$v" MARS_WORKER_CONTRACT_VERSION="$(jq -er .contractVersion "$release/release.json")" MARS_CONTROL_PLANE_URL="$(cat "$plugin/control-plane")"
-  export MARS_WORKER_IDENTITY_FILE="$data/identity.json" MARS_JOIN_CODE_FILE="$run/join-code" MARS_LEASE_PICKUP_STATE_FILE="$data/pickup.json" MARS_ACTION_CACHE_ROOT="$data/action-cache" MARS_DIAGNOSTICS_ROOT="$data/diagnostics" XDG_CACHE_HOME="$data/cache" HOME="$data"
-  install -d -m 700 "$data/tmp"
-  export TMPDIR="$data/tmp" MARS_CAPACITY_PATH="$data"
+  export MARS_WORKER_IDENTITY_FILE="$data/identity.json" MARS_JOIN_CODE_FILE="$run/join-code" MARS_LEASE_PICKUP_STATE_FILE="$data/pickup.json" MARS_ACTION_CACHE_ROOT="$work/action-cache" MARS_DIAGNOSTICS_ROOT="$work/diagnostics" XDG_CACHE_HOME="$data/cache" HOME="$data"
+  install -d -m 700 "$work/tmp"
+  export TMPDIR="$work/tmp" MARS_CAPACITY_PATH="$work"
   (cd "$data"; exec "$release/mars-orchestrator" linux-container-worker) 9>&- </dev/null > >(exec 9>&-; exec logger -t mars-worker) 2>&1 & echo $! > "$run/pid"
 }
 halt() {
@@ -78,11 +100,23 @@ case ${1:-} in
     ;;
   setup)
     flock -n 9 || fail 'Worker operation in progress.'
-    IFS= read -r pool; IFS= read -r code; IFS= read -r key
-    [[ -n $key && -n $code && $pool =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ && $pool != user && $pool != user0 && $pool != disk[0-9]* ]] || fail 'Pool, enrollment code and Organizer key required.'
-    mountpoint -q "/mnt/$pool" || fail 'Select a mounted storage pool.'
-    [[ ! -f $boot/pool || $(cat "$boot/pool") == "$pool" ]] || fail 'Already configured for a different pool.'
-    echo "$pool" > "$boot/pool"; state; ! worker_pid >/dev/null || fail 'Stop the worker before setup.'
+    IFS= read -r share; IFS= read -r code; IFS= read -r key
+    [[ -n $code && -n $key ]] || fail 'Enrollment code and Organizer key required.'
+    [[ -n $share && $share != .* && $share != */* && -d /mnt/user/$share && ! -L /mnt/user/$share ]] || fail 'Select an existing Unraid share.'
+    pool=''
+    for base in /mnt/*; do
+      device=${base##*/}
+      [[ $device =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && $device != user && $device != user0 && -d $base/$share && ! -L $base/$share ]] || continue
+      mountpoint -q "$base" || continue
+      pool=$device; break
+    done
+    [[ -n $pool ]] || fail 'No mounted storage device backs the selected share.'
+    if [[ -f $boot/pool ]]; then
+      [[ -f $boot/share && $(cat "$boot/share") == "$share" ]] || fail 'Existing worker storage cannot be changed through enrollment.'
+      pool=$(cat "$boot/pool")
+    fi
+    printf '%s\n' "$share" > "$boot/share"; printf '%s\n' "$pool" > "$boot/pool"
+    state; ! worker_pid >/dev/null || fail 'Stop the worker before setup.'
     [[ ! -s $data/identity.json ]] || ! jq -e '.workerId | strings | length > 0' "$data/identity.json" >/dev/null || fail 'Already enrolled. Use Start.'
     printf '%s' "$key" > "$data/organizer-key"; printf '%s' "$code" > "$run/join-code"
     stage "$plugin/release.json"; echo "$version" > "$data/current"; launch "$version"; touch "$data/enabled"
@@ -96,6 +130,7 @@ case ${1:-} in
   stop|array-stop)
     if [[ $1 == array-stop ]]; then flock 9; else flock -w 10 9 || fail 'Worker operation in progress.'; fi
     [[ -f $boot/pool ]] || exit 0; state; halt; [[ $1 == array-stop ]] || rm -f "$data/enabled"
+    if mountpoint -q "$run/share-data"; then umount "$run/share-data"; fi
     ;;
   check|upgrade)
     flock -n 9 || fail 'Worker operation in progress.'; state
