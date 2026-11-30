@@ -71,7 +71,7 @@ stage() {
 launch() {
   mount_work || return 1
   local v=$1 release="$data/releases/$1"
-  docker info >/dev/null 2>&1 || fail 'Docker Engine is unavailable.'
+  [[ -s $run/pairing.json ]] || docker info >/dev/null 2>&1 || fail 'Docker Engine is unavailable.'
   if [[ -s $data/organizer-key && ! -S /var/run/unraid-api.sock ]]; then fail 'Unraid API socket is unavailable.'; fi
   rm -f "$run/ready" "$run/drained"
   [[ ${1:-} != "" && ${2:-} == draining ]] || rm -f "$run/drain"
@@ -123,7 +123,7 @@ case ${1:-} in
     stage "$plugin/release.json"; echo "$version" > "$data/current"
     rm -f "$run/pairing.json" "$run/join-code"
     if [[ $1 == pair ]]; then
-      MARS_CONTROL_PLANE_URL="$(cat "$plugin/control-plane")" MARS_WORKER_IDENTITY_FILE="$data/identity.json" MARS_WORKER_PAIRING_FILE="$run/pairing.json" "$data/releases/$version/mars-orchestrator" unraid-pair
+      MARS_WORKER_VERSION="$version" MARS_WORKER_CONTRACT_VERSION="$(jq -er .contractVersion "$plugin/release.json")" MARS_CAPACITY_PATH="/mnt/user/$share" MARS_CONTROL_PLANE_URL="$(cat "$plugin/control-plane")" MARS_WORKER_IDENTITY_FILE="$data/identity.json" MARS_WORKER_PAIRING_FILE="$run/pairing.json" "$data/releases/$version/mars-orchestrator" unraid-pair
     else
       printf '%s' "$code" > "$run/join-code"
     fi

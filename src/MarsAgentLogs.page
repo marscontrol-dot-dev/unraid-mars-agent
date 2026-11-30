@@ -1,0 +1,20 @@
+Menu="MarsAgent:2"
+Title="Logs"
+---
+<p>Recent MARS worker messages, newest first. <a href="" onclick="location.reload(); return false;">Refresh logs</a></p>
+<?php
+$lines = [];
+exec("tail -c 2097152 /var/log/syslog 2>/dev/null | grep -F ' mars-worker:' | tail -n 150", $lines);
+if (!$lines) {
+    echo '<p>No recent MARS worker messages.</p>';
+} else {
+    echo '<pre>';
+    foreach (array_reverse($lines) as $line) {
+        if (preg_match('/(?:secret|token|private.key|authorization|bearer|password|api.key|join.code|enrollment.code|-----BEGIN|[A-Za-z0-9_+\/=\-]{40,})/i', $line)) {
+            $line = substr($line, 0, 15) . ' [Sensitive message withheld]';
+        }
+        echo htmlspecialchars($line, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), "\n";
+    }
+    echo '</pre>';
+}
+?>

@@ -1,0 +1,46 @@
+Menu="MarsAgent:1"
+Title="Settings"
+---
+<?php
+$service = '/usr/local/emhttp/plugins/mars-agent/service';
+$workerShares = [];
+foreach (glob('/mnt/user/*', GLOB_ONLYDIR | GLOB_NOSORT) ?: [] as $path) {
+    if (!is_link($path)) $workerShares[] = basename($path);
+}
+natcasesort($workerShares);
+$escape = static fn($text) => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$marsCsrf = $var['csrf_token'] ?? (parse_ini_file('/var/local/emhttp/var.ini')['csrf_token'] ?? '');
+$details = [];
+exec($service . ' status 2>&1', $details, $statusCode);
+$workerState = $statusCode === 0 ? array_pop($details) : null;
+$canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
+$operation = $_GET['operation'] ?? '';
+if (in_array($operation, ['start','stop','check','upgrade'], true)) {
+    $message = ucfirst($operation) . (($_GET['result'] ?? '') === 'ok' ? ' request completed.' : ' failed. See Logs for details.');
+    echo '<p role="status">', $escape($message), '</p>';
+}
+?>
+<p role="status"><strong>Worker status:</strong> <?= $escape($workerState ?? 'Unavailable') ?></p>
+<?php if ($details): ?><pre><?= $escape(implode("\n", $details)) ?></pre><?php endif; ?>
+<form method="post" action="/plugins/mars-agent/action.php" autocomplete="off">
+<input type="hidden" name="csrf_token" value="<?= $escape($marsCsrf) ?>">
+<fieldset><legend>Enroll this server</legend>
+<label>Data folder <select name="share" required aria-describedby="mars-storage-help">
+<option value=""><?= $workerShares ? 'Choose an existing Unraid share' : 'No shares available' ?></option>
+<?php foreach ($workerShares as $name): ?><option><?= $escape($name) ?></option><?php endforeach; ?>
+</select></label>
+<p id="mars-storage-help">For best performance, create a standalone share such as <code>mars-agent</code> under <a href="/Shares">Shares</a>. Set primary storage to your SSD cache pool and secondary storage to None. Refresh this page to select the share.</p>
+<label>Unraid Organizer API key (optional) <input name="key" type="password" autocomplete="off" aria-describedby="mars-organizer-help"></label>
+<p id="mars-organizer-help">Enter a key to group job containers in a <strong>MARS</strong> folder on Unraid’s Docker tab. Leave it blank to run jobs without grouping.</p>
+<button name="action" value="pair" formtarget="_blank">Connect to MARS</button>
+<details><summary>Use an enrollment code instead</summary>
+<label>Enrollment code <input name="code" type="password" autocomplete="off"></label>
+<button name="action" value="setup">Set up with code</button></details>
+</fieldset></form>
+<form method="post" action="/plugins/mars-agent/action.php">
+<input type="hidden" name="csrf_token" value="<?= $escape($marsCsrf) ?>">
+<button name="action" value="start">Start</button>
+<button name="action" value="stop"<?= $canStop ? '' : ' disabled' ?>>Stop</button>
+<button name="action" value="check">Check for upgrade</button>
+<button name="action" value="upgrade">Upgrade worker</button>
+</form>
