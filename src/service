@@ -89,14 +89,65 @@ halt() {
   for ((i=0;i<60;i++)); do worker_pid >/dev/null || return 0; sleep 1; done
   fail 'Worker has not stopped; refusing a second instance.'
 }
-exec 9>"$run/lock"
+upgrade_pid() {
+  local p
+  read -r p 2>/dev/null < "$run/upgrade.pid" || return 1
+  [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null || return 1
+  [[ $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) == *" upgrade-run "* ]] || return 1
+  echo "$p"
+}
+upgrade_phase() { cat "$run/upgrade-phase" 2>/dev/null || echo preparing; }
+install_release() {
+  local mode=$1 old p
+  old=$(cat "$data/current"); version=$(jq -r .version "$run/available")
+  if [[ $old == "$version" ]]; then echo 'Already up to date.'; return 0; fi
+  [[ $(printf '%s\n' "$old" "$version" | sort -V | tail -1) == "$version" ]] || fail 'Refusing downgrade.'
+  [[ -f $data/enabled ]] || fail 'Start the worker before upgrading so readiness can be verified.'
+  stage "$run/available"
+  if p=$(worker_pid); then
+    [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]] || fail 'Wait for worker startup before upgrading.'
+    rm -f "$run/drained"; touch "$run/drain"
+    [[ $mode != graceful ]] || echo waiting > "$run/upgrade-phase"
+    while [[ $mode == graceful ]]; do
+      [[ $(cat "$run/drained" 2>/dev/null) == "$p" ]] && break
+      kill -0 "$p" 2>/dev/null || fail 'Worker exited while waiting for jobs. Existing release retained.'
+      sleep 1
+      [[ ! -f $run/upgrade-mode ]] || mode=$(cat "$run/upgrade-mode")
+    done
+  fi
+  # Cancellation is refused from here on: the old worker is being replaced.
+  trap : TERM
+  echo installing > "$run/upgrade-phase"
+  halt
+  touch "$run/drain"
+  if (launch "$version" draining); then
+    p=$(cat "$run/pid"); for ((i=0;i<300;i++)); do [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]] && break; kill -0 "$p" 2>/dev/null || break; sleep 1; done
+  fi
+  if ! worker_pid >/dev/null || [[ ! -s $run/ready || $(cat "$run/ready") != "$(worker_pid)" ]]; then halt; launch "$old"; fail 'Upgrade failed; previous version restarted.'; fi
+  echo "$version" > "$data/current.tmp"; mv "$data/current.tmp" "$data/current"
+  echo "Upgraded to $version."
+}
+# upgrade-run inherits the lock already held by the upgrade request that started it.
+[[ ${1:-} == upgrade-run ]] || exec 9>"$run/lock"
 case ${1:-} in
   status)
     [[ -f $boot/pool ]] || { printf 'Not configured\nStopped\n'; exit; }; state
     echo "Installed: $(cat "$data/current" 2>/dev/null || echo none); available: $(jq -r .version "$run/available" 2>/dev/null || echo unchecked)"
     docker info >/dev/null 2>&1 || echo 'Docker Engine unavailable'
+    if upgrade_pid >/dev/null; then
+      case $(upgrade_phase) in
+        waiting) echo 'Upgrade waiting for running jobs to finish. New jobs are paused.';;
+        installing) echo 'Upgrade installing the new release.';;
+        *) echo "Upgrade ($(cat "$run/upgrade-mode" 2>/dev/null)) downloading the new release.";;
+      esac
+      echo Upgrading; exit
+    fi
+    if [[ -s $run/upgrade.log ]]; then echo "Last upgrade: $(tail -n 1 "$run/upgrade.log")"; fi
     if p=$(worker_pid); then
-      if [[ -f $run/drain ]]; then echo Draining; elif [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]]; then echo Running; else echo Starting; fi
+      if [[ -f $run/drain ]]; then
+        if flock -n 9; then echo 'No upgrade is running. Press Start to resume job pickup.'; else echo 'Upgrade in progress.'; fi
+        echo Draining
+      elif [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]]; then echo Running; else echo Starting; fi
     else echo Stopped; fi
     ;;
   setup|pair)
@@ -133,6 +184,8 @@ case ${1:-} in
     flock -n 9 || fail 'Worker operation in progress.'
     [[ $1 != array-start || -f $boot/pool ]] || exit 0; state
     [[ $1 != array-start || -f $data/enabled ]] || exit 0
+    # The lock is held, so no upgrade owns a leftover drain marker; clearing it resumes job pickup.
+    rm -f "$run/drain" "$run/drained"
     worker_pid >/dev/null || launch "$(cat "$data/current")"; touch "$data/enabled"
     ;;
   stop|array-stop)
@@ -140,29 +193,49 @@ case ${1:-} in
     [[ -f $boot/pool ]] || exit 0; state; halt; [[ $1 == array-stop ]] || rm -f "$data/enabled"
     if mountpoint -q "$run/share-data"; then umount "$run/share-data"; fi
     ;;
-  check|upgrade)
+  check|upgrade-pinned)
     flock -n 9 || fail 'Worker operation in progress.'; state
-    fetch "$(cat "$plugin/update-index")" "$run/available.tmp" 20; jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$run/available.tmp" >/dev/null
-    mv "$run/available.tmp" "$run/available"; [[ $1 != check ]] || exit 0
-    old=$(cat "$data/current"); version=$(jq -r .version "$run/available")
-    if [[ $old == "$version" ]]; then echo 'already-current'; exit 0; fi
-    [[ $(printf '%s\n' "$old" "$version" | sort -V | tail -1) == "$version" ]] || fail 'Refusing downgrade.'
-    stage "$run/available"
-    if p=$(worker_pid); then
-      [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]] || fail 'Wait for worker startup before upgrading.'
-      rm -f "$run/drained"; touch "$run/drain"; trap 'rm -f "$run/drain" "$run/drained"' EXIT
-      for ((i=0;i<300;i++)); do [[ $(cat "$run/drained" 2>/dev/null) == "$p" ]] && break; sleep 1; done
-      [[ $(cat "$run/drained" 2>/dev/null) == "$p" ]] || fail 'Jobs still active. Existing worker retained.'
-      halt
+    if [[ $1 == upgrade-pinned ]]; then
+      [[ $# -eq 2 && -f $2 && ! -L $2 ]] || fail 'Pinned release metadata is required.'
+      cp -- "$2" "$run/available.tmp"
+    else
+      fetch "$(cat "$plugin/update-index")" "$run/available.tmp" 20
     fi
-    if [[ -f $data/enabled ]]; then
-      touch "$run/drain"; trap 'rm -f "$run/drain" "$run/drained"' EXIT
-      if (launch "$version" draining); then
-        p=$(cat "$run/pid"); for ((i=0;i<300;i++)); do [[ $(cat "$run/ready" 2>/dev/null) == "$p" ]] && break; kill -0 "$p" 2>/dev/null || break; sleep 1; done
-      fi
-      if ! worker_pid >/dev/null || [[ ! -s $run/ready || $(cat "$run/ready") != "$(worker_pid)" ]]; then halt; launch "$old"; fail 'Upgrade failed; previous version restarted.'; fi
-    else fail 'Start the worker before upgrading so readiness can be verified.'; fi
-    echo "$version" > "$data/current.tmp"; mv "$data/current.tmp" "$data/current"
+    jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$run/available.tmp" >/dev/null
+    mv "$run/available.tmp" "$run/available"; [[ $1 != check ]] || exit 0
+    trap 'rm -f "$run/drain" "$run/drained" "$run/upgrade-phase"' EXIT
+    # The agent node already waited for its jobs in graceful mode and keeps lease pickup fenced.
+    install_release immediate
+    ;;
+  upgrade|upgrade-now)
+    mode=graceful; [[ $1 == upgrade ]] || mode=immediate
+    if upgrade_pid >/dev/null; then
+      [[ $mode == immediate && $(upgrade_phase) != installing ]] || fail 'An upgrade is already in progress.'
+      echo immediate > "$run/upgrade-mode"; echo 'upgrade-switched'; exit 0
+    fi
+    flock -n 9 || fail 'Worker operation in progress.'; state
+    worker_pid >/dev/null && [[ -f $data/enabled ]] || fail 'Start the worker before upgrading so readiness can be verified.'
+    echo "$mode" > "$run/upgrade-mode"; echo preparing > "$run/upgrade-phase"
+    setsid -f "$0" upgrade-run </dev/null >"$run/upgrade.log" 2>&1
+    echo 'upgrade-started'
+    ;;
+  upgrade-run)
+    flock -n 9 || fail 'Upgrade lock was not handed over.'
+    echo "$$" > "$run/upgrade.pid"
+    trap 'rm -f "$run/drain" "$run/drained" "$run/upgrade.pid" "$run/upgrade-mode" "$run/upgrade-phase"' EXIT
+    trap 'echo "Upgrade cancelled."; exit 143' TERM
+    state
+    fetch "$(cat "$plugin/update-index")" "$run/available.tmp" 20
+    jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$run/available.tmp" >/dev/null
+    mv "$run/available.tmp" "$run/available"
+    install_release "$(cat "$run/upgrade-mode")"
+    ;;
+  upgrade-cancel)
+    p=$(upgrade_pid) || fail 'No upgrade is in progress.'
+    [[ $(upgrade_phase) != installing ]] || fail 'The upgrade is already installing and cannot be cancelled.'
+    kill -TERM "$p"
+    for ((i=0;i<30;i++)); do upgrade_pid >/dev/null || { echo 'Upgrade cancelled.'; exit 0; }; sleep 1; done
+    fail 'The upgrade has not stopped; it may already be installing.'
     ;;
   *) fail 'Unknown worker action.';;
 esac

@@ -16,7 +16,7 @@ if ($nativeGuard === false || !in_array($nativeGuard, get_included_files(), true
     finishAction(403, 'Unraid WebGUI request protection is unavailable.');
 }
 $action = $_POST['action'] ?? null;
-if (!in_array($action, ['setup', 'pair', 'start', 'stop', 'check', 'upgrade'], true)) finishAction(400, 'Unknown worker action.');
+if (!in_array($action, ['setup', 'pair', 'start', 'stop', 'check', 'upgrade', 'upgrade-now', 'upgrade-cancel'], true)) finishAction(400, 'Unknown worker action.');
 $input = '';
 if ($action === 'setup' || $action === 'pair') {
     foreach (['share', 'code', 'key'] as $field) {
@@ -41,10 +41,10 @@ if ($result === 0 && $action === 'pair') {
     header('Location: ' . $url, true, 303);
     exit;
 }
-if (in_array($action, ['start', 'stop', 'check', 'upgrade'], true)) {
+if (in_array($action, ['start', 'stop', 'check', 'upgrade', 'upgrade-now', 'upgrade-cancel'], true)) {
     if ($result !== 0) syslog(LOG_ERR, 'mars-worker: ' . trim($output));
     $outcome = $result === 0 ? 'ok' : 'failed';
-    if ($action === 'upgrade' && $result === 0 && trim($output) === 'already-current') $outcome = 'current';
+    if ($result === 0 && trim($output) === 'upgrade-switched') $outcome = 'switched';
     header('Location: /Settings/MarsAgent?operation=' . $action . '&result=' . $outcome, true, 303);
     exit;
 }

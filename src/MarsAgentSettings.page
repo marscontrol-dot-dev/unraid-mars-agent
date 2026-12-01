@@ -13,11 +13,22 @@ $marsCsrf = $var['csrf_token'] ?? (parse_ini_file('/var/local/emhttp/var.ini')['
 $details = [];
 exec($service . ' status 2>&1', $details, $statusCode);
 $workerState = $statusCode === 0 ? array_pop($details) : null;
+$upgrading = $workerState === 'Upgrading';
 $canStop = in_array($workerState, ['Starting', 'Running', 'Draining'], true);
+$canUpgrade = in_array($workerState, ['Running', 'Upgrading'], true);
 $operation = $_GET['operation'] ?? '';
-if (in_array($operation, ['start','stop','check','upgrade'], true)) {
-    $message = ucfirst($operation) . (($_GET['result'] ?? '') === 'ok' ? ' request completed.' : ' failed. See Logs for details.');
-    if ($operation === 'upgrade' && ($_GET['result'] ?? '') === 'current') $message = 'Worker already up to date.';
+$messages = [
+    'start' => 'Start request completed.',
+    'stop' => 'Stop request completed.',
+    'check' => 'Check request completed.',
+    'upgrade' => 'Upgrade started. It installs after running jobs finish.',
+    'upgrade-now' => 'Upgrade started. Running jobs are interrupted.',
+    'upgrade-cancel' => 'Upgrade cancelled. Job pickup resumed.',
+];
+if (isset($messages[$operation])) {
+    $result = $_GET['result'] ?? '';
+    $message = $result === 'ok' ? $messages[$operation] : ucfirst(str_replace('-', ' ', $operation)) . ' failed. See Logs for details.';
+    if ($result === 'switched') $message = 'Upgrade switched to immediate. Running jobs are interrupted.';
     echo '<p role="status">', $escape($message), '</p>';
 }
 ?>
@@ -42,6 +53,14 @@ if (in_array($operation, ['start','stop','check','upgrade'], true)) {
 <input type="hidden" name="csrf_token" value="<?= $escape($marsCsrf) ?>">
 <button name="action" value="start">Start</button>
 <button name="action" value="stop"<?= $canStop ? '' : ' disabled' ?>>Stop</button>
-<button name="action" value="check">Check for upgrade</button>
-<button name="action" value="upgrade">Upgrade worker</button>
+<button name="action" value="check"<?= $upgrading ? ' disabled' : '' ?>>Check for upgrade</button>
 </form>
+<form method="post" action="/plugins/mars-agent/action.php">
+<input type="hidden" name="csrf_token" value="<?= $escape($marsCsrf) ?>">
+<fieldset><legend>Upgrade worker</legend>
+<p>Upgrade when idle pauses new jobs and installs after running jobs finish. Upgrade now restarts the worker without waiting; running jobs are interrupted.</p>
+<button name="action" value="upgrade"<?= $canUpgrade && !$upgrading ? '' : ' disabled' ?>>Upgrade when idle</button>
+<button name="action" value="upgrade-now"<?= $canUpgrade ? '' : ' disabled' ?> onclick="return confirm('Upgrade now? Running jobs are interrupted and lose unfinished work.')">Upgrade now</button>
+<button name="action" value="upgrade-cancel"<?= $upgrading ? '' : ' disabled' ?>>Cancel upgrade</button>
+</fieldset></form>
+<?php if ($upgrading): ?><script>setTimeout(() => location.replace('/Settings/MarsAgent'), 5000);</script><?php endif; ?>
